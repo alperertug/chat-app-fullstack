@@ -3,22 +3,28 @@
 import { motion } from "framer-motion";
 import { FiMessageCircle, FiLogIn, FiUserPlus } from "react-icons/fi";
 import Button3D from "../components/Button3D";
+import { useState, useEffect } from "react";
 
 export default function Page() {
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 flex flex-col items-center justify-center px-4 py-8 relative overflow-hidden">
       {/* Animated background elements */}
       <div className="absolute inset-0 overflow-hidden">
-        {typeof window !== "undefined" && [...Array(20)].map((_, i) => (
+        {isMounted && [...Array(20)].map((_, i) => (
           <motion.div
             key={i}
             className="absolute w-2 h-2 bg-orange-500/20 rounded-full"
             initial={{
-              x: Math.random() * (typeof window !== "undefined" ? window.innerWidth : 1000),
-              y: Math.random() * (typeof window !== "undefined" ? window.innerHeight : 1000),
+              x: Math.random() * window.innerWidth,
+              y: Math.random() * window.innerHeight,
             }}
             animate={{
-              y: [null, Math.random() * (typeof window !== "undefined" ? window.innerHeight : 1000)],
+              y: [null, Math.random() * window.innerHeight],
               opacity: [0.2, 0.5, 0.2],
             }}
             transition={{

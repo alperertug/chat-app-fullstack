@@ -27,6 +27,7 @@ const Register = () => {
         setErrorMsg(response.message || "Kayıt başarısız. Lütfen tekrar deneyin.");
       }
     } catch (error: any) {
+      console.error("Registration UI Error:", error);
       setErrorMsg(error.message || "Kayıt sırasında bir hata oluştu");
     } finally {
       setIsLoading(false);

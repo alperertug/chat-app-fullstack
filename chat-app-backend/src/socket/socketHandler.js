@@ -1,41 +1,60 @@
 const Message = require("../models/Message");
 const User = require("../models/User");
 
+// Map<UserId, Set<SocketId>>
 const userSocketMap = new Map();
 const onlineUsers = new Set();
 
-// Helper function to emit message to a user by their userId
-const emitToUser = (io, userSocketMap, userId, eventName, data) => {
-  const normalizedUserId = userId.trim();
-  const socketId = userSocketMap.get(normalizedUserId);
-
-  if (socketId) {
-    io.to(socketId).emit(eventName, data);
-    return true;
-  } else {
-    console.log(`User with ID ${normalizedUserId} is not connected.`);
-    return false;
+// Helper to add a socket for a user
+const addSocket = (userId, socketId) => {
+  if (!userSocketMap.has(userId)) {
+    userSocketMap.set(userId, new Set());
   }
+  userSocketMap.get(userId).add(socketId);
+};
+
+// Helper to remove a socket for a user
+const removeSocket = (userId, socketId) => {
+  if (userSocketMap.has(userId)) {
+    const userSockets = userSocketMap.get(userId);
+    userSockets.delete(socketId);
+    if (userSockets.size === 0) {
+      userSocketMap.delete(userId);
+      return true; // User is completely offline
+    }
+  }
+  return false; // User still has other open tabs
+};
+
+// Helper function to emit message to a user by their userId (to ALL their sockets)
+const emitToUser = (io, userId, eventName, data) => {
+  const normalizedUserId = userId.trim();
+  const socketIds = userSocketMap.get(normalizedUserId);
+
+  if (socketIds && socketIds.size > 0) {
+    socketIds.forEach((socketId) => {
+      io.to(socketId).emit(eventName, data);
+    });
+    return true;
+  }
+  return false;
 };
 
 // Helper function to emit message to multiple users
-const emitToUsers = (io, userSocketMap, userIds, eventName, data) => {
+const emitToUsers = (io, userIds, eventName, data) => {
   userIds.forEach((userId) => {
-    emitToUser(io, userSocketMap, userId, eventName, data);
+    emitToUser(io, userId, eventName, data);
   });
 };
 
 // Helper function to notify friends about user status change
-const notifyFriendsStatus = async (io, userSocketMap, userId, online) => {
+const notifyFriendsStatus = async (io, userId, online) => {
   try {
     const user = await User.findById(userId).populate("friends");
-    if (!user) {
-      console.error(`User with ID ${userId} not found.`);
-      return;
-    }
+    if (!user) return;
 
     const friendIds = user.friends.map((f) => f._id.toString());
-    emitToUsers(io, userSocketMap, friendIds, "friendStatusUpdate", {
+    emitToUsers(io, friendIds, "friendStatusUpdate", {
       userId,
       online,
       lastSeen: online ? null : new Date(),
@@ -45,195 +64,157 @@ const notifyFriendsStatus = async (io, userSocketMap, userId, online) => {
   }
 };
 
-// Helper function to validate and send notification to receiver
-const sendNotificationToReceiver = (
-  io,
-  userSocketMap,
-  model,
-  eventName,
-  errorMessage
-) => {
-  if (!model || !model.receiver) {
-    console.error(errorMessage);
-    return;
-  }
-
-  emitToUser(io, userSocketMap, model.receiver, eventName, model);
-};
-
 const socketHandler = (io) => {
   io.on("connection", (socket) => {
-    // console.log(`User connected: ${socket.id}`);
-
     socket.on("register", async (userId) => {
       try {
-        if (!userId) {
-          console.error("Register event received without userId.");
-          return;
-        }
+        if (!userId) return;
 
         const normalizedUserId = userId.trim();
-        userSocketMap.set(normalizedUserId, socket.id);
         socket.userId = normalizedUserId;
-        console.log(`User registered with ID: ${normalizedUserId}`);
 
-        onlineUsers.add(normalizedUserId);
+        // Add socket to the user's set
+        addSocket(normalizedUserId, socket.id);
 
-        await User.findByIdAndUpdate(normalizedUserId, {
-          $set: { online: true, lastSeen: null },
-        });
+        // If they weren't online before (first tab opened), declare online
+        if (!onlineUsers.has(normalizedUserId)) {
+          onlineUsers.add(normalizedUserId);
+          console.log(`User ${normalizedUserId} came ONLINE`);
 
-        await notifyFriendsStatus(io, userSocketMap, normalizedUserId, true);
+          await User.findByIdAndUpdate(normalizedUserId, {
+            $set: { online: true, lastSeen: null },
+          });
+
+          await notifyFriendsStatus(io, normalizedUserId, true);
+        }
+
+        // Send initial online list of friends to the user
+        const user = await User.findById(normalizedUserId).populate("friends");
+        if (user && user.friends) {
+          const onlineFriends = [];
+          user.friends.forEach(friend => {
+            const friendId = friend._id.toString();
+            if (onlineUsers.has(friendId)) {
+              onlineFriends.push({ userId: friendId, online: true, lastSeen: null });
+            }
+          });
+
+          if (onlineFriends.length > 0) {
+            io.to(socket.id).emit("friendsOnlineList", onlineFriends);
+          }
+        }
       } catch (error) {
         console.error("Error during user registration:", error.message);
       }
     });
 
     socket.on("sendMessage", (message) => {
-      if (!message || !message.receiver) {
-        console.error("sendMessage event received with invalid message object.");
-        return;
-      }
+      if (!message || !message.receiver) return;
 
       const normalizedReceiverId = message.receiver.trim();
-      const receiverSocketId = userSocketMap.get(normalizedReceiverId);
+      const senderId = typeof message.sender === 'object' ? message.sender._id?.toString() || message.sender : message.sender.toString();
 
-      if (receiverSocketId) {
-        // Send message notification
-        io.to(receiverSocketId).emit("receiveMessage", message);
-        // Send new message notification for chat list update
-        const senderId = typeof message.sender === 'object' ? message.sender._id?.toString() || message.sender : message.sender.toString();
-        io.to(receiverSocketId).emit("newMessageNotification", {
-          senderId: senderId,
-          senderUsername: message.senderUsername || (typeof message.sender === 'object' ? message.sender.username : "Birisi"),
-          content: message.content,
-          timestamp: message.timestamp,
-          chatId: senderId,
-        });
-      } else {
-        console.log(
-          `Receiver with ID ${normalizedReceiverId} is not connected.`
-        );
-      }
+      // 1. Emit to Receiver (All tabs)
+      emitToUser(io, normalizedReceiverId, "receiveMessage", message);
+
+      // 2. Emit Notification to Receiver (All tabs) - For Sidebar Update
+      emitToUser(io, normalizedReceiverId, "newMessageNotification", {
+        senderId: senderId,
+        senderUsername: message.senderUsername || (typeof message.sender === 'object' ? message.sender.username : "Birisi"),
+        content: message.content,
+        timestamp: message.timestamp,
+        chatId: senderId,
+      });
+
+      // 3. Emit back to Sender (All existing tabs, incase they have multiple open)
+      // This ensures sent message appears on other tabs of sender too
+      emitToUser(io, senderId, "receiveMessage", message);
     });
 
-    // Typing indicator events
-    socket.on("typingStart", (data) => {
-      if (!data || !data.receiverId) {
-        console.error("typingStart event received with invalid data.");
-        return;
-      }
-
-      const normalizedReceiverId = data.receiverId.trim();
-      const receiverSocketId = userSocketMap.get(normalizedReceiverId);
-
-      if (receiverSocketId && socket.userId) {
-        io.to(receiverSocketId).emit("userTyping", {
-          userId: socket.userId,
-          isTyping: true,
-        });
-      }
-    });
-
-    socket.on("typingStop", (data) => {
-      if (!data || !data.receiverId) {
-        console.error("typingStop event received with invalid data.");
-        return;
-      }
-
-      const normalizedReceiverId = data.receiverId.trim();
-      const receiverSocketId = userSocketMap.get(normalizedReceiverId);
-
-      if (receiverSocketId && socket.userId) {
-        io.to(receiverSocketId).emit("userTyping", {
-          userId: socket.userId,
-          isTyping: false,
-        });
-      }
-    });
-
+    // Friend Request Events
     socket.on("sendRequestNotification", (model) => {
-      sendNotificationToReceiver(
-        io,
-        userSocketMap,
-        model,
-        "receiveRequestNotification",
-        "sendRequestNotification event received with invalid message object."
-      );
+      if (!model || !model.receiver) return;
+      emitToUser(io, model.receiver, "receiveRequestNotification", model);
     });
 
     socket.on("cancelRequestNotification", (model) => {
-      sendNotificationToReceiver(
-        io,
-        userSocketMap,
-        model,
-        "receiveCancelRequestNotification",
-        "cancelRequestNotification event received with invalid message object."
-      );
+      if (!model || !model.receiver) return;
+      emitToUser(io, model.receiver, "receiveCancelRequestNotification", model);
     });
 
     socket.on("sendRequestAcceptedData", (model) => {
-      if (!model || !model.receiver || !model.requester) {
-        console.error(
-          "sendRequestAcceptedData event received with invalid message object."
-        );
-        return;
-      }
+      if (!model || !model.receiver || !model.requester) return;
 
-      // Notify both receiver and requester
-      emitToUser(
-        io,
-        userSocketMap,
-        model.receiver,
-        "refreshStartChatComponent",
-        model
-      );
-      emitToUser(
-        io,
-        userSocketMap,
-        model.requester,
-        "refreshStartChatComponent",
-        model
-      );
+      // Notify both receiver and requester to refresh chat components
+      emitToUser(io, model.receiver, "refreshStartChatComponent", model);
+      emitToUser(io, model.requester, "refreshStartChatComponent", model);
     });
 
     socket.on("messageSeen", async (messageId) => {
+      // Allow passing array of IDs or single ID
+      const messageIds = Array.isArray(messageId) ? messageId : [messageId];
+
       try {
-        const updatedMessage = await Message.findByIdAndUpdate(
-          messageId,
-          { seen: true, seenAt: new Date() },
-          { new: true }
-        );
+        // Logic: Find messages, update them, notify sender AND receiver
+        // We'll iterate for simplicity or use updateMany
+        for (const id of messageIds) {
+          const updatedMessage = await Message.findByIdAndUpdate(
+            id,
+            { seen: true, seenAt: new Date() },
+            { new: true }
+          );
 
-        if (!updatedMessage) {
-          console.error(`Message with ID ${messageId} not found.`);
-          return;
+          if (updatedMessage) {
+            const senderId = updatedMessage.sender.toString();
+            const receiverId = updatedMessage.receiver.toString();
+
+            // Notify Sender: "Your message was read"
+            emitToUser(io, senderId, "messageSeenUpdate", updatedMessage);
+
+            // Notify Receiver (Self): "I read this message" (Updates badge on other tabs)
+            emitToUser(io, receiverId, "messageSeenUpdate", updatedMessage);
+          }
         }
-
-        const senderId = updatedMessage.sender.toString();
-        emitToUser(io, userSocketMap, senderId, "messageSeenUpdate", updatedMessage);
       } catch (error) {
         console.error("Error updating message seen status:", error.message);
       }
     });
 
+    // Typing indicators
+    socket.on("typingStart", (data) => {
+      if (!data?.receiverId || !socket.userId) return;
+      emitToUser(io, data.receiverId, "userTyping", {
+        userId: socket.userId,
+        isTyping: true,
+      });
+    });
+
+    socket.on("typingStop", (data) => {
+      if (!data?.receiverId || !socket.userId) return;
+      emitToUser(io, data.receiverId, "userTyping", {
+        userId: socket.userId,
+        isTyping: false,
+      });
+    });
+
     socket.on("disconnect", async () => {
-      console.log(`User disconnected: ${socket.id}`);
       if (socket.userId) {
         const userId = socket.userId;
-        userSocketMap.delete(userId);
-        console.log(`User with ID ${userId} removed from userSocketMap.`);
+        const isCompletelyOffline = removeSocket(userId, socket.id); // Returns true only if NO sockets left
 
-        onlineUsers.delete(userId);
+        if (isCompletelyOffline) {
+          console.log(`User ${userId} gone OFFLINE (All tabs closed)`);
+          onlineUsers.delete(userId);
 
-        try {
-          await User.findByIdAndUpdate(userId, {
-            $set: { online: false, lastSeen: new Date() },
-          });
+          try {
+            await User.findByIdAndUpdate(userId, {
+              $set: { online: false, lastSeen: new Date() },
+            });
 
-          await notifyFriendsStatus(io, userSocketMap, userId, false);
-        } catch (error) {
-          console.error("Error during user disconnect:", error.message);
+            await notifyFriendsStatus(io, userId, false);
+          } catch (error) {
+            console.error("Error during user disconnect:", error.message);
+          }
         }
       }
     });

@@ -15,7 +15,7 @@ type OnlineStatusContextType = {
 
 const OnlineStatusContext = createContext<OnlineStatusContextType>({
   onlineStatus: {},
-  updateStatus: () => {},
+  updateStatus: () => { },
 });
 
 export const OnlineStatusProvider = ({
@@ -46,9 +46,22 @@ export const OnlineStatusProvider = ({
       });
     };
 
+    const handleInitialList = (list: Array<{ userId: string; online: boolean; lastSeen: Date | null }>) => {
+      setOnlineStatus((prev) => {
+        const next = { ...prev };
+        list.forEach((u) => {
+          next[u.userId] = { online: u.online, lastSeen: u.lastSeen };
+        });
+        return next;
+      });
+    };
+
     socket.on("friendStatusUpdate", handleStatusUpdate);
+    socket.on("friendsOnlineList", handleInitialList);
+
     return () => {
       socket.off("friendStatusUpdate", handleStatusUpdate);
+      socket.off("friendsOnlineList", handleInitialList);
     };
   }, []);
 

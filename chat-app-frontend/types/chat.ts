@@ -7,4 +7,5 @@ export interface Chat {
     sender: string;
     seen: boolean;
   } | null;
+  unreadCount?: number;
 }

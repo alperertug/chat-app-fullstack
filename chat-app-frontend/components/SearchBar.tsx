@@ -103,13 +103,13 @@ const SearchBar = () => {
                 transition={{ delay: idx * 0.05 }}
                 className="flex items-center justify-between p-4 hover:bg-gray-700/50 transition-colors border-b border-gray-700/50 last:border-b-0"
               >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-orange-500 to-orange-600 flex items-center justify-center font-bold text-white shadow-lg">
+                <div className="flex items-center gap-3 flex-1 min-w-0 mr-2">
+                  <div className="flex-shrink-0 w-10 h-10 rounded-full bg-gradient-to-br from-orange-500 to-orange-600 flex items-center justify-center font-bold text-white shadow-lg">
                     {user.username[0].toUpperCase()}
                   </div>
-                  <span className="text-white font-medium">{user.username}</span>
+                  <span className="text-white font-medium break-all">{user.username}</span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-shrink-0">
                   {user.status === "requested" ? (
                     <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
                       <Button3D

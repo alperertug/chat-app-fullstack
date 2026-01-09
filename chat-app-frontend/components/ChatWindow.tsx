@@ -107,7 +107,7 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
           const senderId = typeof msg.sender === 'object' ? msg.sender._id?.toString() || msg.sender.toString() : msg.sender.toString();
           return !msg.seen && senderId === friendId;
         });
-        
+
         if (unseenMessages.length > 0) {
           await Promise.all(
             unseenMessages.map(async (msg) => {
@@ -136,9 +136,16 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
     socket.on("receiveMessage", (newMessage: Message) => {
       const senderId = typeof newMessage.sender === 'object' ? newMessage.sender._id?.toString() || newMessage.sender.toString() : newMessage.sender.toString();
       const receiverId = typeof newMessage.receiver === 'object' ? newMessage.receiver._id?.toString() || newMessage.receiver.toString() : newMessage.receiver.toString();
-      
+
       if (senderId === friendId || receiverId === friendId) {
-        setMessages((prev) => [...prev, newMessage]);
+        setMessages((prev) => {
+          // Prevent duplicates (e.g. from multi-tab sync or race conditions)
+          if (prev.some((msg) => msg._id === newMessage._id)) {
+            return prev;
+          }
+          return [...prev, newMessage];
+        });
+
         if (senderId === friendId) {
           updateMessageSeen(newMessage._id).then(() => {
             socket.emit("messageSeen", newMessage._id);
@@ -228,9 +235,8 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
                 scale: status.online ? [1, 1.2, 1] : 1,
               }}
               transition={{ repeat: status.online ? Infinity : 0, duration: 2 }}
-              className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-gray-900 ${
-                status.online ? "bg-green-400 shadow-lg shadow-green-400/50" : "bg-gray-500"
-              }`}
+              className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-gray-900 ${status.online ? "bg-green-400 shadow-lg shadow-green-400/50" : "bg-gray-500"
+                }`}
             />
           </div>
           <div>
@@ -267,15 +273,15 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
             const isToday = new Date(msg.timestamp).toDateString() === new Date().toDateString();
             const formattedDate = isToday
               ? new Date(msg.timestamp).toLocaleTimeString("tr-TR", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })
+                hour: "2-digit",
+                minute: "2-digit",
+              })
               : new Date(msg.timestamp).toLocaleString("tr-TR", {
-                  day: "2-digit",
-                  month: "short",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                });
+                day: "2-digit",
+                month: "short",
+                hour: "2-digit",
+                minute: "2-digit",
+              });
 
             return (
               <motion.div
@@ -286,17 +292,15 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
                 className={`flex ${isCurrentUser ? "justify-end" : "justify-start"}`}
               >
                 <div
-                  className={`max-w-[75%] flex flex-col gap-1 ${
-                    isCurrentUser ? "items-end" : "items-start"
-                  }`}
+                  className={`max-w-[75%] flex flex-col gap-1 ${isCurrentUser ? "items-end" : "items-start"
+                    }`}
                 >
                   <motion.div
                     whileHover={{ scale: 1.02 }}
-                    className={`p-3 rounded-2xl text-sm shadow-lg ${
-                      isCurrentUser
+                    className={`p-3 rounded-2xl text-sm shadow-lg ${isCurrentUser
                         ? "bg-gradient-to-br from-orange-500 to-orange-600 text-white rounded-br-none"
                         : "bg-gray-700 text-gray-100 rounded-bl-none"
-                    }`}
+                      }`}
                   >
                     <p className="break-words">{msg.content}</p>
                   </motion.div>

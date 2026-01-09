@@ -1,7 +1,7 @@
 import axios from "axios";
-import { Notification } from "../types/notification"; 
+import { Notification } from "../types/notification";
 import { getAuthToken, clearAuthToken } from "../utils/auth";
-import { navigateToLogin } from "../utils/navigation"; 
+import { navigateToLogin } from "../utils/navigation";
 import { SearchUser } from "../types/searchUser";
 import { User } from "../types/user";
 import { Friendship } from "../types/friendship";
@@ -50,6 +50,7 @@ export const loginUser = async (username: string, password: string): Promise<Aut
 };
 
 export const registerUser = async (username: string, email: string, password: string): Promise<AuthResponse> => {
+  console.log("Registering user...", { username, email, API_URL });
   try {
     const response = await axios.post<AuthResponse>(`${API_URL}/auth/register`, {
       username,
@@ -58,11 +59,19 @@ export const registerUser = async (username: string, email: string, password: st
     });
     return response.data;
   } catch (error: any) {
+    console.error("Register Error Details:", {
+      message: error.message,
+      response: error.response?.data,
+      status: error.response?.status,
+      config: error.config,
+      API_URL
+    });
+
     if (axios.isAxiosError(error) && error.response) {
       const res = error.response.data;
       return { success: false, message: res.message || res.error || "Kayıt başarısız." };
     }
-    return { success: false, message: "Kullanıcı kaydı sırasında bir hata oluştu." };
+    return { success: false, message: `Kullanıcı kaydı sırasında bir hata oluştu: ${error.message}` };
   }
 };
 
@@ -93,7 +102,7 @@ export const getUserOnlineStatus = async (userId: string) => {
     }>(`${API_URL}/users/isOnline/${userId}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    
+
     return response.data;
   } catch (error) {
     handleUnauthorized(error);
@@ -114,7 +123,7 @@ export const sendFriendRequest = async (receiverId: string): Promise<{ success: 
       { receiverId },
       { headers: { Authorization: `Bearer ${token}` } }
     );
-    if(response.data.success){
+    if (response.data.success) {
       socket.emit("sendRequestNotification", response.data.model);
     }
     return response.data;
@@ -134,7 +143,7 @@ export const cancelFriendRequest = async (receiverId: string): Promise<{ success
         data: { receiverId },
       }
     );
-    if(response.data.success){
+    if (response.data.success) {
       socket.emit("cancelRequestNotification", response.data.model);
     }
     return response.data;
@@ -179,8 +188,8 @@ export const handleAccept = async (friendshipId: string) => {
       `${API_URL}/friends/accept`,
       { friendshipId },
       { headers: { Authorization: `Bearer ${token}` } }
-    );    
-    if(response.data.success){
+    );
+    if (response.data.success) {
       socket.emit("sendRequestAcceptedData", response.data.model);
     }
     return response.data;
@@ -229,23 +238,23 @@ export const getUserFriends = async (): Promise<User[]> => {
 };
 
 export const fetchChats = async (): Promise<Chat[]> => {
-  try{
+  try {
     const token = getAuthToken();
-    const response = await axios.get<{ success: boolean; message: string; chats: Chat[]  }>(
+    const response = await axios.get<{ success: boolean; message: string; chats: Chat[] }>(
       `${API_URL}/chat/list/getChatList`,
       { headers: { Authorization: `Bearer ${token}` } }
-    ); 
-    if(response.data.success){
+    );
+    if (response.data.success) {
       return response.data.chats;
-    }   
-    else{
+    }
+    else {
       throw new Error(response.data.message);
     }
-  }catch (error){
+  } catch (error) {
     handleUnauthorized(error);
     console.error("Error fetching chats:", error);
     throw new Error("Sohbet listesi alınırken hata oluştu.");
-  } 
+  }
 };
 
 export const fetchMessages = async (friendId: string) => {
@@ -270,7 +279,7 @@ export const sendMessage = async (receiverId: string, content: string) => {
       { receiver: receiverId, content },
       { headers: { Authorization: `Bearer ${token}` } }
     );
-    if(response.data.success){
+    if (response.data.success) {
       const message = response.data.createdMessage;
       // Add senderUsername if populated
       const messageWithUsername = {
@@ -308,3 +317,17 @@ export const updateMessageSeen = async (messageId: string) => {
   }
 };
 
+
+export const deleteChat = async (friendId: string) => {
+  try {
+    const token = getAuthToken();
+    const response = await axios.delete<{ success: boolean; message: string }>(
+      `${API_URL}/chat/delete/${friendId}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    return response.data;
+  } catch (error) {
+    handleUnauthorized(error);
+    throw new Error("Sohbet silinirken bir hata oluştu.");
+  }
+};
